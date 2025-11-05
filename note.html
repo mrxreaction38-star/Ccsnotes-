@@ -1,0 +1,241 @@
+// NotesApp.jsx // Single-file React component for a professional notes website with folders. // - No authentication ("no verify") — data stored in localStorage per browser // - Create / rename / delete folders // - Create / edit / delete notes inside folders // - Search notes, markdown preview, and simple autosave // - Uses Tailwind CSS classes (assumes Tailwind is configured in your project) // Usage: drop this component into a React app (Create React App / Vite) and render <NotesApp />.
+
+import React, { useEffect, useMemo, useState } from "react"; import { motion, AnimatePresence } from "framer-motion";
+
+// Utilities const STORAGE_KEY = "noauth_notes_v1";
+
+function uid(prefix = "id") { return prefix + "_" + Math.random().toString(36).slice(2, 9); }
+
+function nowISO() { return new Date().toISOString(); }
+
+function loadData() { try { const raw = localStorage.getItem(STORAGE_KEY); if (!raw) return null; return JSON.parse(raw); } catch (e) { console.error("Failed to load storage", e); return null; } }
+
+function saveData(data) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch (e) { console.error("Failed to save storage", e); } }
+
+// Starter template if no data const starter = () => { const folderId = uid("fld"); const noteId = uid("note"); return { folders: [ { id: folderId, name: "Personal", createdAt: nowISO(), updatedAt: nowISO(), }, ], notes: { [noteId]: { id: noteId, folderId, title: "Welcome — Your first note", content: "# Hello!\nThis is a no-auth notes app. You can create folders and notes. Data is saved locally in your browser.\n\nFeatures:\n- Create folders\n- Create, edit, delete notes\n- Search and markdown preview\n- Autosave\n\nStart by creating a new folder or a note!", createdAt: nowISO(), updatedAt: nowISO(), }, }, ui: { selectedFolderId: folderId, selectedNoteId: noteId, }, }; };
+
+export default function NotesApp() { const [data, setData] = useState(() => loadData() || starter()); const [search, setSearch] = useState(""); const [editingFolder, setEditingFolder] = useState(null); const [editingNoteTitle, setEditingNoteTitle] = useState(null); const [showPreview, setShowPreview] = useState(false);
+
+useEffect(() => { // Save to localStorage on changes saveData(data); }, [data]);
+
+// Derived lists const folders = data.folders; const notesArray = useMemo(() => Object.values(data.notes || {}), [data.notes]);
+
+const selectedFolderId = data.ui.selectedFolderId; const selectedNoteId = data.ui.selectedNoteId;
+
+const notesInFolder = notesArray .filter((n) => n.folderId === selectedFolderId) .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+
+const visibleNotes = notesInFolder.filter((n) => { if (!search) return true; const s = search.toLowerCase(); return ( n.title.toLowerCase().includes(s) || n.content.toLowerCase().includes(s) ); });
+
+// Actions function createFolder(name = "New Folder") { const id = uid("fld"); const folder = { id, name, createdAt: nowISO(), updatedAt: nowISO() }; setData((d) => ({ ...d, folders: [folder, ...d.folders] })); }
+
+function renameFolder(folderId, name) { setData((d) => ({ ...d, folders: d.folders.map((f) => (f.id === folderId ? { ...f, name, updatedAt: nowISO() } : f)), })); setEditingFolder(null); }
+
+function deleteFolder(folderId) { // remove folder and its notes setData((d) => { const newFolders = d.folders.filter((f) => f.id !== folderId); const newNotes = { ...d.notes }; Object.values(d.notes).forEach((n) => { if (n.folderId === folderId) delete newNotes[n.id]; }); const newUi = { ...d.ui }; if (newUi.selectedFolderId === folderId) { newUi.selectedFolderId = newFolders[0]?.id || null; newUi.selectedNoteId = null; } return { ...d, folders: newFolders, notes: newNotes, ui: newUi }; }); }
+
+function selectFolder(folderId) { setData((d) => ({ ...d, ui: { ...d.ui, selectedFolderId: folderId, selectedNoteId: null } })); }
+
+function createNote(folderId) { const id = uid("note"); const note = { id, folderId, title: "Untitled", content: "", createdAt: nowISO(), updatedAt: nowISO(), }; setData((d) => ({ ...d, notes: { ...d.notes, [id]: note }, ui: { ...d.ui, selectedNoteId: id } })); }
+
+function selectNote(noteId) { setData((d) => ({ ...d, ui: { ...d.ui, selectedNoteId: noteId } })); }
+
+function updateNoteContent(noteId, patch) { setData((d) => ({ ...d, notes: { ...d.notes, [noteId]: { ...d.notes[noteId], ...patch, updatedAt: nowISO() }, }, })); }
+
+function deleteNote(noteId) { setData((d) => { const newNotes = { ...d.notes }; delete newNotes[noteId]; const newUi = { ...d.ui }; if (newUi.selectedNoteId === noteId) newUi.selectedNoteId = null; return { ...d, notes: newNotes, ui: newUi }; }); }
+
+// Quick-first-run: if no folder exists, create one useEffect(() => { if (!folders || folders.length === 0) { const fresh = starter(); setData(fresh); } // eslint-disable-next-line react-hooks/exhaustive-deps }, []);
+
+const selectedNote = selectedNoteId ? data.notes[selectedNoteId] : null;
+
+// Autosave content edit handler function handleContentChange(noteId, value) { updateNoteContent(noteId, { content: value }); }
+
+function handleTitleChange(noteId, title) { updateNoteContent(noteId, { title }); }
+
+// Simple markdown preview using browser's innerHTML (lightweight); in production use a safer parser function renderMarkdown(md) { // Very minimal markdown -> html converter: headings and line breaks and bold/italic if (!md) return ""; let html = md .replace(/^### (.$)/gim, "<h3>$1</h3>") .replace(/^## (.$)/gim, "<h2>$1</h2>") .replace(/^# (.$)/gim, "<h1>$1</h1>") .replace(/**(.?)**/gim, "<strong>$1</strong>") .replace(/*(.*?)*/gim, "<em>$1</em>") .replace(/\n/g, "<br />"); return html; }
+
+return ( <div className="min-h-screen bg-gray-50 text-gray-900"> <div className="max-w-7xl mx-auto p-6"> <div className="flex items-center justify-between mb-6"> <div> <h1 className="text-2xl font-semibold">Notes • No-Auth</h1> <p className="text-sm text-gray-500">Professional notes interface — data stays in your browser</p> </div> <div className="flex gap-2 items-center"> <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search notes..." className="border rounded-md px-3 py-2 text-sm shadow-sm" /> <button onClick={() => { // export as JSON const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = "notes_export.json"; a.click(); URL.revokeObjectURL(url); }} className="bg-white border px-3 py-2 rounded-md text-sm shadow-sm" > Export </button> </div> </div>
+
+<div className="grid grid-cols-12 gap-6">
+      {/* Sidebar: folders */}
+      <aside className="col-span-3 bg-white border rounded-lg p-4 shadow-sm h-[70vh] overflow-auto">
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="font-medium">Folders</h3>
+          <div className="flex gap-2">
+            <button
+              onClick={() => createFolder("New Folder")}
+              className="text-sm px-3 py-1 rounded-md bg-blue-600 text-white shadow-sm"
+            >
+              + Folder
+            </button>
+          </div>
+        </div>
+
+        <ul className="space-y-2">
+          {folders.map((f) => (
+            <li key={f.id} className={`p-2 rounded-md ${f.id === selectedFolderId ? "bg-blue-50 border-l-4 border-blue-500" : "hover:bg-gray-50"}`}>
+              <div className="flex items-center justify-between">
+                <div onClick={() => selectFolder(f.id)} className="flex-1 cursor-pointer">
+                  <div className="text-sm font-medium">{f.name}</div>
+                  <div className="text-xs text-gray-400">{new Date(f.updatedAt).toLocaleString()}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setEditingFolder(f)}
+                    className="text-xs px-2 py-1 rounded-md bg-white border"
+                    title="Rename"
+                  >
+                    Rename
+                  </button>
+                  <button
+                    onClick={() => deleteFolder(f.id)}
+                    className="text-xs px-2 py-1 rounded-md bg-white border text-red-600"
+                    title="Delete"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </aside>
+
+      {/* Middle: note list */}
+      <div className="col-span-4 bg-white border rounded-lg p-4 shadow-sm h-[70vh] overflow-auto">
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="font-medium">Notes</h3>
+          <div>
+            <button onClick={() => createNote(selectedFolderId)} className="text-sm px-3 py-1 rounded-md bg-green-600 text-white">+ Note</button>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          {visibleNotes.length === 0 && (
+            <div className="text-sm text-gray-400">No notes in this folder. Create a new one.</div>
+          )}
+
+          {visibleNotes.map((n) => (
+            <motion.div key={n.id} layout className={`p-3 rounded-md border ${n.id === selectedNoteId ? "bg-blue-50 border-blue-200" : "bg-white hover:shadow"}`}>
+              <div className="flex items-start justify-between">
+                <div className="flex-1 cursor-pointer" onClick={() => selectNote(n.id)}>
+                  <div className="font-medium">{n.title}</div>
+                  <div className="text-xs text-gray-400 truncate">{(n.content || "").slice(0, 120).replace(/\n/g, " ")}</div>
+                </div>
+                <div className="flex flex-col items-end gap-2 ml-3">
+                  <div className="text-xs text-gray-400">{new Date(n.updatedAt).toLocaleTimeString()}</div>
+                  <div className="flex gap-2">
+                    <button onClick={() => { setEditingNoteTitle(n); }} className="text-xs px-2 py-1 border rounded">Rename</button>
+                    <button onClick={() => deleteNote(n.id)} className="text-xs px-2 py-1 border rounded text-red-600">Delete</button>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          ))}
+        </div>
+      </div>
+
+      {/* Right: editor */}
+      <main className="col-span-5 bg-white border rounded-lg p-4 shadow-sm h-[70vh] flex flex-col">
+        {!selectedNote && (
+          <div className="flex-1 flex items-center justify-center text-gray-400">Select a note or create a new one.</div>
+        )}
+
+        {selectedNote && (
+          <div className="flex-1 flex flex-col">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-3">
+                <input
+                  value={selectedNote.title}
+                  onChange={(e) => handleTitleChange(selectedNote.id, e.target.value)}
+                  className="text-lg font-semibold px-2 py-1 border rounded-md"
+                />
+                <div className="text-sm text-gray-400">Last updated: {new Date(selectedNote.updatedAt).toLocaleString()}</div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button onClick={() => setShowPreview((s) => !s)} className="px-3 py-1 border rounded">{showPreview ? "Editor" : "Preview"}</button>
+                <button
+                  onClick={() => {
+                    // quick duplicate
+                    const id = uid("note");
+                    const newNote = { ...selectedNote, id, title: selectedNote.title + " (copy)", createdAt: nowISO(), updatedAt: nowISO() };
+                    setData((d) => ({ ...d, notes: { ...d.notes, [id]: newNote }, ui: { ...d.ui, selectedNoteId: id } }));
+                  }}
+                  className="px-3 py-1 bg-white border rounded"
+                >
+                  Duplicate
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 grid grid-cols-2 gap-4">
+              <div className="col-span-1 flex flex-col">
+                <label className="text-xs text-gray-500 mb-2">Editor</label>
+                <textarea
+                  value={selectedNote.content}
+                  onChange={(e) => handleContentChange(selectedNote.id, e.target.value)}
+                  className="flex-1 border rounded p-3 text-sm font-mono resize-none"
+                  placeholder="Write notes in Markdown..."
+                />
+              </div>
+
+              <div className="col-span-1 flex flex-col">
+                <label className="text-xs text-gray-500 mb-2">Preview</label>
+                <div className="flex-1 border rounded p-3 overflow-auto text-sm" dangerouslySetInnerHTML={{ __html: renderMarkdown(selectedNote.content) }} />
+              </div>
+            </div>
+
+            <div className="mt-3 flex items-center justify-between">
+              <div className="text-xs text-gray-400">Autosave: every change is saved locally.</div>
+              <div className="flex gap-2">
+                <button onClick={() => deleteNote(selectedNote.id)} className="text-sm px-3 py-1 rounded border text-red-600">Delete</button>
+                <button onClick={() => { navigator.clipboard?.writeText(selectedNote.content); }} className="text-sm px-3 py-1 rounded border">Copy</button>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  </div>
+
+  {/* Modals / small inline editors */}
+  <AnimatePresence>
+    {editingFolder && (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-50 flex items-center justify-center">
+        <div className="bg-black/40 absolute inset-0" onClick={() => setEditingFolder(null)} />
+        <motion.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }} className="bg-white rounded-lg p-6 z-10 w-full max-w-md">
+          <h3 className="font-medium mb-2">Rename Folder</h3>
+          <input defaultValue={editingFolder.name} className="w-full border px-3 py-2 rounded mb-4" id="renameFolderInput" />
+          <div className="flex justify-end gap-2">
+            <button onClick={() => setEditingFolder(null)} className="px-3 py-1 border rounded">Cancel</button>
+            <button onClick={() => {
+              const val = document.getElementById("renameFolderInput").value.trim();
+              if (val) renameFolder(editingFolder.id, val);
+            }} className="px-3 py-1 bg-blue-600 text-white rounded">Save</button>
+          </div>
+        </motion.div>
+      </motion.div>
+    )}
+
+    {editingNoteTitle && (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-50 flex items-center justify-center">
+        <div className="bg-black/40 absolute inset-0" onClick={() => setEditingNoteTitle(null)} />
+        <motion.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }} className="bg-white rounded-lg p-6 z-10 w-full max-w-md">
+          <h3 className="font-medium mb-2">Rename Note</h3>
+          <input defaultValue={editingNoteTitle.title} className="w-full border px-3 py-2 rounded mb-4" id="renameNoteInput" />
+          <div className="flex justify-end gap-2">
+            <button onClick={() => setEditingNoteTitle(null)} className="px-3 py-1 border rounded">Cancel</button>
+            <button onClick={() => {
+              const val = document.getElementById("renameNoteInput").value.trim();
+              if (val) {
+                handleTitleChange(editingNoteTitle.id, val);
+                setEditingNoteTitle(null);
+              }
+            }} className="px-3 py-1 bg-blue-600 text-white rounded">Save</button>
+          </div>
+        </motion.div>
+      </motion.div>
+    )}
+  </AnimatePresence>
+</div>
+
+); }
